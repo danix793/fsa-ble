@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FSA – BLE Konfig-Editor</title>
+<style>
+  :root{color-scheme:dark}
+  body{font-family:system-ui,Arial,sans-serif;background:#0f1720;color:#e6edf3;margin:0;padding:14px;max-width:680px}
+  h1{font-size:20px;margin:0 0 4px}
+  h2{font-size:15px;margin:0 0 8px;color:#cfe0f0}
+  p.sub{color:#9fb3c8;font-size:13px;margin:0 0 14px}
+  code{background:#0b121a;padding:1px 4px;border-radius:4px;font-size:.9em}
+  button{font-size:15px;border:none;border-radius:10px;padding:11px 13px;margin:4px 4px 4px 0;background:#2081b4;color:#fff;cursor:pointer}
+  button.sec{background:#33485c}button.warn{background:#b4521f}button.small{font-size:13px;padding:8px 11px}
+  button:disabled{opacity:.4;cursor:default}
+  .card{border:1px solid #2a3a4a;border-radius:12px;padding:12px;margin:10px 0;background:#141e29}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  input{font-size:16px;padding:10px;border-radius:8px;border:1px solid #2a3a4a;background:#0e1620;color:#e6edf3}
+  input[type=text],input[type=number]{flex:1 1 140px;min-width:120px;width:auto}
+  #status{font-weight:bold}.on{color:#3fd07f}.off{color:#ff7a7a}
+  #dtype{font-weight:bold;color:#3fd07f}
+  #log{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:12px;background:#0b121a;border:1px solid #22303f;
+    border-radius:8px;padding:10px;margin-top:10px;max-height:40vh;overflow:auto}
+  .hint{color:#c9a227;font-size:12px;margin:6px 0 0}
+  .fld{border-top:1px solid #22303f;padding:10px 0}
+  .fld:first-child{border-top:none}
+  .fld label{display:block;font-size:13px;color:#cfe0f0;margin-bottom:5px}
+  .fld .k{color:#7fb0d8;font-family:ui-monospace,monospace;font-size:11px}
+  .fld .meta{font-size:11px;color:#8aa0b4;margin-top:4px}
+  .warnflag{color:#ff9a6b}
+  .ro{color:#8aa0b4}
+  .dline{border-top:1px solid #22303f;padding:9px 0}
+  .dline:first-child{border-top:none}
+  .dline .st{font-weight:bold}.dline .tt{font-size:13px}
+  .st.ok{color:#3fd07f}.st.warn{color:#ffc857}.st.bad{color:#ff7a7a}.st.info{color:#7fb0d8}
+  .dline .dd{color:#9fb3c8;font-size:12px;margin-top:3px}
+  .dnote{margin-top:10px;font-size:12px;color:#bcd0e0;background:#0b1a14;border:1px solid #1f3b2c;border-radius:8px;padding:10px}
+  .dnote b{color:#e6edf3}.dnote ol{margin:6px 0 0;padding-left:18px}.dnote li{margin:3px 0}
+  #diag:empty::after{content:"Noch keine Diagnose – oben verbinden/auslesen.";color:#8aa0b4;font-size:13px}
+  .badge{display:inline-block;font-size:10px;padding:1px 6px;border-radius:6px;margin-left:6px;vertical-align:middle}
+  .badge.read{background:#15324a;color:#7fb0d8}.badge.trunc{background:#5a2a16;color:#ffb38f}.badge.rdonly{background:#2a3340;color:#9fb3c8}
+  #fields:empty::after{content:"Noch nichts ausgelesen. Oben verbinden – die Konfig wird automatisch geladen.";color:#8aa0b4;font-size:13px}
+</style>
+</head>
+<body>
+  <h1>FSA – BLE Konfig-Editor</h1>
+  <p class="sub">Liest die Gerätekonfiguration per Bluetooth aus und macht <b>jedes Feld editierbar</b>
+    (<code>schlüssel//wert</code> → <code>ff01</code>). Nur Chrome/Kiwi auf Android.</p>
+
+  <div class="card">
+    <div class="row">
+      <button id="connect">🔗 Verbinden</button>
+      <button id="disconnect" class="sec" disabled>Trennen</button>
+      <span id="status" class="off">getrennt</span>
+    </div>
+    <div class="row" style="margin-top:6px">Erkannter Typ: <span id="dtype">–</span></div>
+    <p class="hint">Vorher in den Konfig-Modus bringen: Sensor/Valve = Magnet 5 s · VBox/Gateway = Konfig-Taste 5 s.
+      Android-Standort muss AN sein. Das Konfig-Fenster schließt nach ~45–60 s – dann Magnet/Taste neu anlegen.</p>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button id="read" class="sec" disabled>📖 Konfig (neu) auslesen</button>
+      <button id="apply" class="warn" disabled>✅ Übernehmen &amp; Neustart</button>
+    </div>
+    <p class="hint">„Setzen" schreibt nur den Wert ins Gerät. Erst <b>Übernehmen &amp; Neustart</b>
+      (<code>d_restart//true</code>) übernimmt alles dauerhaft (Verbindung bricht dabei ab – normal).</p>
+  </div>
+
+  <div class="card">
+    <h2>🩺 Mess-Diagnose</h2>
+    <div id="diag"></div>
+  </div>
+
+  <div class="card">
+    <h2>Schnell: Update-Intervall <span class="k" id="ivkey"></span></h2>
+    <div class="row">
+      <button class="iv small" data-s="60" disabled>60 s</button>
+      <button class="iv small" data-s="120" disabled>120 s</button>
+      <button class="iv small" data-s="300" disabled>300 s</button>
+      <button class="iv small" data-s="900" disabled>900 s</button>
+      <button class="iv small" data-s="3600" disabled>3600 s</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Konfiguration (editierbar)</h2>
+    <div id="fields"></div>
+  </div>
+
+  <div class="card">
+    <h2>WLAN-Diagnose &amp; Sonstiges</h2>
+    <div class="row">
+      <button id="wifitest" class="sec small" disabled>📶 WLAN-Test (d_wifi_test//true)</button>
+      <button id="factory" class="warn small" disabled>⚠ Werksreset</button>
+    </div>
+    <p class="hint">WLAN-Test weist die Box an, sich mit den gespeicherten WLAN-Daten zu verbinden;
+      das Ergebnis kommt als <code>d_wlan_check</code> zurück (1 = OK). Nützlich, um zu prüfen, warum keine
+      Daten ankommen.</p>
+    <div class="row" style="margin-top:6px">
+      <input id="raw" type="text" placeholder="Roh-Befehl, z. B. d_name//Test">
+      <button id="sendRaw" class="sec small" disabled>Senden</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <h2 style="margin:0">📝 Protokoll</h2>
+      <div class="row" style="gap:6px">
+        <button id="saveLog" class="sec small">💾 Als .txt speichern</button>
+        <button id="copyLog" class="sec small">📋 Kopieren</button>
+        <button id="clearLog" class="sec small">🗑 Leeren</button>
+      </div>
+    </div>
+    <p class="hint">Zeichnet alle Verbindungen, gelesenen Werte, gesetzten/geänderten Werte und Fehler auf
+      (mit Datum &amp; Uhrzeit). „Als .txt speichern" lädt das komplette Protokoll als Textdatei herunter.</p>
+    <div id="log"></div>
+  </div>
+
+<script>
+const SERVICE="000000ff-0000-1000-8000-00805f9b34fb";
+const FF01="0000ff01-0000-1000-8000-00805f9b34fb"; // schreiben (+ Echo/Notify)
+const FF02="0000ff02-0000-1000-8000-00805f9b34fb"; // lesen (Konfig rotiert durch)
+const PREFIXES=["FSA_US_","FSA_VBOX_","FSA_GW_","FSA_V_","FSA_"];
+
+// Feld-Definitionen aus DeviceConf.json + am Gerät verifizierten Extras.
+// types: für welche Gerätetypen das Feld aktiv ist.
+// readKey: abweichender Echo-Schlüssel beim Lesen (GPS: schreibt d_gps, liest g).
+// writeKeyGateway: abweichender Schreib-Schlüssel beim Gateway (Tippfehler im Original).
+// fixed: fester Wert -> Button statt Eingabefeld. longValue: über ff02 nicht voll lesbar.
+const FIELDS=[
+ {key:"d_name",        label:"Gerätename",            types:["vbox","gateway","sensor","valve"], note:"nicht leer, nicht \"default\""},
+ {key:"d_login",       label:"MQTT-Login",            types:["vbox","gateway"],                   note:"exakt 12 Zeichen"},
+ {key:"d_secret_key",  label:"Secret Key",            types:["gateway","sensor","valve"],         note:"numerisch (App-Empfehlung: letzte 4 Ziffern des Logins)"},
+ {key:"d_gps",         label:"GPS (lat,lon)",         types:["vbox","gateway","sensor","valve"],  readKey:"g", note:"Read-Schlüssel ist \"g\" (lat//lon). Schreibformat lt. Doku d_gps//lat,lon (unsicher)."},
+ {key:"d_time_upd_int",label:"Update-/Mess-Intervall (s)", types:["vbox","gateway","sensor","valve"], writeKeyGateway:"d_time_udp_int", note:"Gateway nutzt beim Schreiben d_time_udp_int (Original-Tippfehler)"},
+ {key:"d_wifi_ssid",   label:"WLAN-SSID",             types:["vbox","gateway"], longValue:true,   note:"über ff02 NICHT vollständig lesbar (nur ~7 Zeichen passen) → komplett neu eingeben"},
+ {key:"d_wifi_pwd",    label:"WLAN-Passwort",         types:["vbox","gateway"], longValue:true,   note:"über ff02 NICHT vollständig lesbar (nur ~8 Bytes) → komplett neu eingeben"},
+ {key:"d_enum_tz",     label:"Zeitzone/Land (0–35)",  types:["vbox","gateway"]},
+ {key:"d_cstm_ch8",    label:"VBox Kanal-8-Modus",    types:["vbox"], note:"Normal/Pump/TankFilling/TankEmptying (Code unsicher)"},
+ {key:"d_direct_ctl",  label:"Direktsteuerung",       types:["vbox","valve"]},
+ {key:"d_sensor_type", label:"Sensortyp (Code)",      types:["sensor"], note:"z. B. 3/7/8/12/13"},
+ {key:"d_flow_sens_type",label:"Fühlertyp (Firmware)",types:["sensor"], readonly:true, note:"am Gerät beobachtet read-only – nur aktiv bei erkanntem RS485-Fühler"},
+ {key:"d_meas_mode",   label:"Messmodus (Firmware)",  types:["sensor"], readonly:true, note:"am Gerät beobachtet read-only"},
+ {key:"d_wlan_check",  label:"WLAN-Test-Ergebnis",    types:["vbox","gateway"], readonly:true, note:"1 = WLAN-Verbindung ok (kommt nach WLAN-Test)"},
+];
+
+let device=null,server=null,chWrite=null,chRead=null,dType=null;
+let lastRead={};   // key -> {value, truncated}
+const $=(id)=>document.getElementById(id);
+let logLines=[];   // vollständiges Protokoll (mit Datum) für den .txt-Export
+function pad2(n){return String(n).padStart(2,"0");}
+function stamp(d){return d.getFullYear()+"-"+pad2(d.getMonth()+1)+"-"+pad2(d.getDate())+" "+pad2(d.getHours())+":"+pad2(d.getMinutes())+":"+pad2(d.getSeconds());}
+function log(m){
+  const d=new Date();
+  logLines.push("["+stamp(d)+"] "+m);
+  $("log").textContent+="["+d.toLocaleTimeString()+"] "+m+"\n";
+  $("log").scrollTop=$("log").scrollHeight;
+}
+
+function setConnected(c){
+  $("status").textContent=c?"verbunden":"getrennt";$("status").className=c?"on":"off";
+  $("disconnect").disabled=!c;
+  document.querySelectorAll(".iv,#apply,#read,#sendRaw,#wifitest,#factory").forEach(b=>b.disabled=!c);
+  document.querySelectorAll("#fields button,#diag button").forEach(b=>b.disabled=!c);
+  if(!c){dType=null;$("dtype").textContent="–";$("ivkey").textContent="";}
+}
+function detectType(name){
+  if(!name)return null;
+  if(name.startsWith("FSA_VBOX_"))return "vbox";
+  if(name.startsWith("FSA_GW_"))return "gateway";
+  if(name.startsWith("FSA_US_"))return "sensor";
+  if(name.startsWith("FSA_V_"))return "valve";
+  return null;
+}
+const TYPE_LABEL={vbox:"VBox",gateway:"Gateway",sensor:"Sensor",valve:"Valve"};
+
+// Schreib-Schlüssel für ein Feld (Gateway-Sonderfall berücksichtigen)
+function writeKeyFor(f){
+  if(dType==="gateway"&&f.writeKeyGateway)return f.writeKeyGateway;
+  return f.key;
+}
+
+// ---- BLE ----
+async function connect(){
+  if(!navigator.bluetooth){log("FEHLER: Web Bluetooth nicht verfügbar. Chrome/Kiwi auf Android nutzen (HTTPS oder lokale Datei).");return;}
+  try{
+    log("Suche FSA-Gerät … (Gerät muss im Konfig-Modus sein)");
+    device=await navigator.bluetooth.requestDevice({filters:PREFIXES.map(p=>({namePrefix:p})),optionalServices:[SERVICE]});
+    device.addEventListener("gattserverdisconnected",()=>{setConnected(false);log("Verbindung getrennt.");});
+    log("Verbinde mit "+(device.name||device.id)+" …");
+    server=await device.gatt.connect();
+    const svc=await server.getPrimaryService(SERVICE);
+    chWrite=await svc.getCharacteristic(FF01);
+    chRead=await svc.getCharacteristic(FF02);
+    dType=detectType(device.name);
+    $("dtype").textContent=dType?TYPE_LABEL[dType]:"unbekannt ("+(device.name||"?")+")";
+    setConnected(true);
+    log("✅ Verbunden mit "+(device.name||"")+(dType?(" – Typ: "+TYPE_LABEL[dType]):""));
+    // Intervall-Schlüssel anzeigen
+    $("ivkey").textContent="("+(dType==="gateway"?"d_time_udp_int":"d_time_upd_int")+")";
+    renderFields();            // leeres Gerüst sofort zeigen
+    await readConfig();        // dann automatisch auslesen
+  }catch(e){log("Abgebrochen/Fehler: "+e.message);}
+}
+async function write(text){
+  if(!chWrite){log("Nicht verbunden.");return false;}
+  const data=new TextEncoder().encode(text);
+  try{
+    if(chWrite.writeValueWithResponse)await chWrite.writeValueWithResponse(data);
+    else await chWrite.writeValue(data);
+    log("→ gesendet: "+text);return true;
+  }catch(e){log("Schreibfehler: "+e.message);return false;}
+}
+
+// Ein ff02-Frame parsen: key//wert + 0x00-Pad auf 20 B + '*'
+function parseFrame(dv){
+  const b=[];for(let i=0;i<dv.byteLength;i++)b.push(dv.getUint8(i));
+  let end=b.length;
+  if(end>0&&b[end-1]===0x2a)end--;           // '*' am Ende entfernen
+  let nulls=0,raw="";
+  for(let i=0;i<end;i++){const c=b[i];if(c===0){nulls++;continue;}raw+=String.fromCharCode(c);}
+  // truncated = Wert füllt alle 20 Bytes ohne 0x00-Pad → ist wahrscheinlich abgeschnitten
+  const truncated=(nulls===0&&end>=20);
+  const idx=raw.indexOf("//");
+  if(idx<0)return null;
+  return {key:raw.slice(0,idx),value:raw.slice(idx+2),truncated};
+}
+
+async function readConfig(){
+  if(!chRead)return;
+  log("Lese ff02 … (Gerät rotiert die Konfig durch)");
+  lastRead={};
+  const reads=(dType==="vbox"||dType==="gateway")?26:18;  // App fordert 15 bzw. 10 an – wir lesen großzügig
+  for(let i=0;i<reads;i++){
+    try{
+      const v=await chRead.readValue();
+      const f=parseFrame(v);
+      if(f&&f.key){
+        if(!(f.key in lastRead)) log("   ff02: "+f.key+"//"+f.value+(f.truncated?"  ⚠ABGESCHNITTEN":""));
+        lastRead[f.key]={value:f.value,truncated:f.truncated};
+      }
+    }catch(e){log("Lesefehler: "+e.message);break;}
+    await new Promise(r=>setTimeout(r,180));
+  }
+  const keys=Object.keys(lastRead);
+  log("(fertig) – "+keys.length+" Schlüssel gelesen");
+  // Snapshot ins Protokoll: alle aktuell gelesenen Werte (auch bei Wiederholungs-Reads vollständig erfasst)
+  if(keys.length){
+    let snap="── Konfig-Snapshot"+(device&&device.name?(" ["+device.name+"]"):"")+" ──";
+    for(const k of keys.sort()) snap+="\n      "+k+"//"+lastRead[k].value+(lastRead[k].truncated?"  (abgeschnitten)":"");
+    log(snap);
+  }
+  renderFields();
+  renderDiagnosis();
+}
+
+// ---- Mess-Diagnose ----
+const val=k=>lastRead[k]?lastRead[k].value:undefined;
+
+function diagRow(state,title,detail,actLabel,actFn){
+  const d=document.createElement("div");d.className="dline";
+  const sym={ok:"✅",warn:"⚠",bad:"❌",info:"ℹ"}[state]||"•";
+  const head=document.createElement("div");head.className="row";
+  head.innerHTML="<span class='st "+state+"'>"+sym+"</span> <span class='tt'>"+title+"</span>";
+  if(actLabel){
+    const b=document.createElement("button");b.className="small";b.textContent=actLabel;
+    b.disabled=!(device&&device.gatt&&device.gatt.connected);
+    b.onclick=actFn;head.appendChild(b);
+  }
+  d.appendChild(head);
+  if(detail){const dd=document.createElement("div");dd.className="dd";dd.textContent=detail;d.appendChild(dd);}
+  return d;
+}
+
+function renderDiagnosis(){
+  const box=$("diag");box.innerHTML="";
+  if(!dType||Object.keys(lastRead).length===0)return;
+  const rows=[];
+
+  if(dType==="sensor"){
+    const fst=val("d_flow_sens_type"),mm=val("d_meas_mode"),st=val("d_sensor_type"),iv=val("d_time_upd_int");
+    // 1) Fühlererkennung – der Kernpunkt
+    if(fst===undefined)
+      rows.push(diagRow("warn","Fühlertyp nicht gelesen (d_flow_sens_type)","Erneut auslesen – das Feld rotiert evtl. erst später durch.","📖 Neu auslesen",readConfig));
+    else if(fst==="0")
+      rows.push(diagRow("bad","Fühler NICHT erkannt (d_flow_sens_type=0)",
+        "Der RS485-Fühler wird nicht erkannt → der Sensor hat nichts zu messen und sendet im Normalbetrieb NICHTS. Das ist die wahrscheinlichste Ursache, dass keine Daten ankommen. Fühler/Verkabelung prüfen, dann unten testen.",
+        "🔧 Fühlertyp schreiben & prüfen",diagProbeTest));
+    else
+      rows.push(diagRow("ok","Fühler erkannt (d_flow_sens_type="+fst+")","Messkette grundsätzlich aktiv."));
+    // 2) Messmodus
+    if(mm==="0")
+      rows.push(diagRow("bad","Messmodus idle (d_meas_mode=0)","Keine aktive Messung – passt zum nicht erkannten Fühler."));
+    else if(mm!==undefined)
+      rows.push(diagRow("ok","Messmodus aktiv (d_meas_mode="+mm+")",""));
+    // 3) Sensortyp
+    if(st===undefined||st==="0")
+      rows.push(diagRow("warn","Sensortyp nicht gesetzt (d_sensor_type)","Für Bodenfeuchte+Temp ist Code 7 vorgesehen (wird aber nur bei erkanntem Fühler übernommen)."));
+    else
+      rows.push(diagRow("ok","Sensortyp gesetzt (d_sensor_type="+st+")",""));
+    // 4) Intervall – Diagnose
+    if(iv!==undefined){
+      const n=parseInt(iv,10);
+      if(n>300) rows.push(diagRow("warn","Sende-/Mess-Intervall lang ("+n+" s)",
+        "Bei seltenem Senden fängst du vor Ort kaum einen Wert ein. Für die Diagnose kurz stellen.",
+        "⏱ 60 s (Diagnose)",()=>write("d_time_upd_int//60")));
+      else rows.push(diagRow("ok","Intervall kurz genug ("+n+" s)","Gut für die Diagnose."));
+    }
+  }
+  else if(dType==="gateway"||dType==="vbox"){
+    const login=val("d_login"),wc=val("d_wlan_check");
+    if(login===undefined) rows.push(diagRow("warn","MQTT-Login nicht gelesen",""));
+    else if(login.length<12) rows.push(diagRow("warn","Login evtl. abgeschnitten gelesen ("+login.length+" Zeichen)","Über ff02 werden nur die ersten Bytes übertragen – der echte Login kann länger sein (Soll: 12)."));
+    else rows.push(diagRow("ok","MQTT-Login vorhanden (d_login="+login+")",""));
+    if(wc===undefined) rows.push(diagRow("info","WLAN-Status unbekannt","Noch kein d_wlan_check gelesen – Test ausführen.","📶 WLAN-Test",()=>$("wifitest").click()));
+    else if(wc==="1") rows.push(diagRow("ok","WLAN ok (d_wlan_check=1)","Box kommt ins Internet/Cloud."));
+    else rows.push(diagRow("bad","Keine WLAN-Verbindung (d_wlan_check="+wc+")","SSID/Passwort komplett neu setzen, dann WLAN-Test wiederholen."));
+    rows.push(diagRow("info","WLAN-SSID/-Passwort nicht voll auslesbar","Bei Verdacht auf Tippfehler beides komplett neu eingeben (Felder oben)."));
+  }
+  else {
+    rows.push(diagRow("info","Keine Mess-Diagnose für diesen Typ","Diagnose ist v. a. für Sensor und Gateway/VBox sinnvoll."));
+  }
+
+  rows.forEach(r=>box.appendChild(r));
+
+  // On-Site Puffer-/Datenfluss-Test (Hinweis)
+  const note=document.createElement("div");note.className="dnote";
+  note.innerHTML="<b>Kommen trotzdem keine Daten an? Vor-Ort-Test (Hotspot an):</b>"+
+    "<ol><li><b>Sendet der Sensor?</b> Intervall 60 s, Gateway online, ~10 min die Cloud beobachten. "+
+    "Kommen Werte → Funk ok. Kommt nichts → Fühler/Messung (siehe oben).</li>"+
+    "<li><b>Puffert das Gateway?</b> Bei laufendem 60-s-Intervall den Hotspot 10 min AUS, dann wieder AN. "+
+    "Erscheinen die verpassten Werte mit alten Zeitstempeln → Gateway puffert. Nur neue Werte → kein Puffer "+
+    "(Offline-Messungen gehen verloren).</li></ol>"+
+    "Für lückenlose Daten braucht das Gateway Dauer-Internet (fester Router/LTE), nicht nur den Hotspot.";
+  box.appendChild(note);
+}
+
+// Diagnose-Aktion: Fühler/Sensortyp schreiben und prüfen, ob das Gerät es übernimmt
+async function diagProbeTest(){
+  const code=(val("d_sensor_type")&&val("d_sensor_type")!=="0")?val("d_sensor_type"):"7";
+  log("Diagnose: schreibe d_sensor_type//"+code+", d_flow_sens_type//"+code+", d_meas_mode//1 …");
+  await write("d_sensor_type//"+code);
+  await write("d_flow_sens_type//"+code);
+  await write("d_meas_mode//1");
+  await new Promise(r=>setTimeout(r,1500));
+  await readConfig();
+  const fst=val("d_flow_sens_type");
+  if(fst===undefined||fst==="0")
+    log("➡ Ergebnis: d_flow_sens_type weiterhin "+(fst||"?")+" → Fühler wird NICHT erkannt. Das Gerät ignoriert das Schreiben (read-only ohne erkannten Fühler) → Hardware/Verkabelung des RS485-Fühlers prüfen.");
+  else
+    log("➡ Ergebnis: d_flow_sens_type="+fst+" → Fühler jetzt erkannt! Mit Übernehmen + Neustart aktivieren, dann sollte der Sensor periodisch messen/senden.");
+}
+
+// Editierbares Formular aus FIELDS (typgefiltert) + ungeplanten Read-Keys bauen
+function renderFields(){
+  const box=$("fields");box.innerHTML="";
+  const shownReadKeys=new Set();
+  const list=FIELDS.filter(f=>!dType||f.types.includes(dType));
+  for(const f of list){
+    const rk=f.readKey||f.key;
+    const r=lastRead[rk];
+    if(r)shownReadKeys.add(rk);
+    box.appendChild(makeFieldRow(f,r));
+  }
+  // Read-Keys, die kein bekanntes Feld haben (z. B. neue Firmware-Felder) → generisch anbieten
+  for(const k of Object.keys(lastRead)){
+    if(shownReadKeys.has(k))continue;
+    if(FIELDS.some(f=>(f.readKey||f.key)===k))continue;
+    box.appendChild(makeFieldRow({key:k,label:"(unbekannt) "+k,types:[],note:"nicht in der bekannten Konfig – generisch editierbar"},lastRead[k]));
+  }
+  setConnected(!!(device&&device.gatt&&device.gatt.connected));
+}
+
+function makeFieldRow(f,r){
+  const div=document.createElement("div");div.className="fld";
+  const wkey=writeKeyFor(f);
+  const lab=document.createElement("label");
+  lab.innerHTML=f.label+" <span class='k'>"+wkey+"//</span>";
+  if(r) lab.innerHTML+="<span class='badge read'>gelesen</span>";
+  if(r&&r.truncated) lab.innerHTML+="<span class='badge trunc'>abgeschnitten</span>";
+  if(f.longValue) lab.innerHTML+="<span class='badge trunc'>nicht voll lesbar</span>";
+  if(f.readonly) lab.innerHTML+="<span class='badge rdonly'>read-only?</span>";
+  div.appendChild(lab);
+
+  const row=document.createElement("div");row.className="row";
+  const inp=document.createElement("input");inp.type="text";
+  inp.value=(r&&!f.longValue)?r.value:"";
+  inp.placeholder=f.longValue?"komplett eingeben (nicht auslesbar)":"Wert";
+  if(f.readonly)inp.disabled=true;
+  row.appendChild(inp);
+
+  if(!f.readonly){
+    const btn=document.createElement("button");btn.className="small";btn.textContent="Setzen";
+    btn.onclick=async()=>{
+      let val=inp.value.trim();
+      if(f.key==="d_login"&&val.length!==12){if(!confirm("Login ist "+val.length+" Zeichen, soll 12 sein. Trotzdem senden?"))return;}
+      if(f.key==="d_name"&&(!val||val.toLowerCase()==="default")){alert("Name darf nicht leer / \"default\" sein.");return;}
+      await write(wkey+"//"+val);
+    };
+    row.appendChild(btn);
+  }
+  div.appendChild(row);
+
+  const meta=document.createElement("div");meta.className="meta";
+  let m=[];
+  if(f.note)m.push(f.note);
+  if(r&&r.truncated)m.push("⚠ Auslesung füllte alle 20 Bytes – Wert ist wahrscheinlich länger als angezeigt.");
+  if(f.longValue)m.push("ℹ ff02 liefert nur die ersten Bytes; voller Wert per BLE nicht rücklesbar.");
+  meta.innerHTML=m.join(" · ");
+  if(m.length)div.appendChild(meta);
+  return div;
+}
+
+// ---- Buttons ----
+$("connect").onclick=connect;
+$("disconnect").onclick=()=>{if(device&&device.gatt.connected)device.gatt.disconnect();};
+$("read").onclick=readConfig;
+document.querySelectorAll(".iv").forEach(b=>b.onclick=()=>{
+  const key=(dType==="gateway")?"d_time_udp_int":"d_time_upd_int";
+  write(key+"//"+b.dataset.s);
+});
+$("apply").onclick=async()=>{
+  if(!confirm("Gerät neu starten? Alle gesetzten Werte werden übernommen, die Verbindung bricht ab."))return;
+  await write("d_restart//true");
+  log("Neustart gesendet – Gerät rebootet & verlässt den Konfig-Modus (Verbindungsabbruch ist normal).");
+};
+$("wifitest").onclick=async()=>{
+  if(await write("d_wifi_test//true")){
+    log("WLAN-Test angestoßen – warte ~5 s, dann lese d_wlan_check …");
+    await new Promise(r=>setTimeout(r,5000));
+    await readConfig();
+    const c=lastRead["d_wlan_check"];
+    log(c?("WLAN-Check-Ergebnis: d_wlan_check//"+c.value+(c.value==="1"?"  ✅ WLAN ok":"  ❌ keine WLAN-Verbindung")):"Kein d_wlan_check gelesen (evtl. später erneut auslesen).");
+  }
+};
+$("factory").onclick=async()=>{
+  if(!confirm("WERKSRESET (d_rfactory//true)? Setzt das Gerät komplett zurück – Login/WLAN/Name gehen verloren!"))return;
+  await write("d_rfactory//true");
+};
+$("sendRaw").onclick=()=>{const s=$("raw").value.trim();if(s)write(s);};
+
+// ---- Protokoll-Export ----
+function logText(){
+  const head="FSA BLE Konfig-Editor – Protokoll\nErstellt: "+stamp(new Date())+
+    "\nGerät: "+(device&&device.name?device.name:"–")+(dType?(" ("+TYPE_LABEL[dType]+")"):"")+
+    "\n"+"=".repeat(48)+"\n";
+  return head+logLines.join("\n")+"\n";
+}
+$("saveLog").onclick=()=>{
+  if(!logLines.length){alert("Protokoll ist leer.");return;}
+  const d=new Date();
+  const safeName=(device&&device.name?device.name:"fsa").replace(/[^A-Za-z0-9_-]+/g,"_");
+  const fname="fsa-ble-log_"+safeName+"_"+d.getFullYear()+pad2(d.getMonth()+1)+pad2(d.getDate())+"_"+pad2(d.getHours())+pad2(d.getMinutes())+pad2(d.getSeconds())+".txt";
+  const blob=new Blob([logText()],{type:"text/plain;charset=utf-8"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");a.href=url;a.download=fname;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  log("💾 Protokoll als "+fname+" gespeichert.");
+};
+$("copyLog").onclick=async()=>{
+  if(!logLines.length){alert("Protokoll ist leer.");return;}
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(logText());log("📋 Protokoll in die Zwischenablage kopiert.");}
+    else throw new Error("clipboard API nicht verfügbar");
+  }catch(e){
+    // Fallback: Text markieren lassen
+    const ta=document.createElement("textarea");ta.value=logText();document.body.appendChild(ta);ta.select();
+    try{document.execCommand("copy");log("📋 Protokoll kopiert (Fallback).");}catch(_){alert("Kopieren nicht möglich – bitte .txt speichern.");}
+    ta.remove();
+  }
+};
+$("clearLog").onclick=()=>{
+  if(logLines.length&&!confirm("Protokoll wirklich leeren?"))return;
+  logLines=[];$("log").textContent="";
+  log("Protokoll geleert.");
+};
+
+if(!navigator.bluetooth)log("Hinweis: Diese Seite braucht Chrome/Kiwi auf Android. Auf iPhone/Firefox gibt es kein Web Bluetooth.");
+</script>
+</body>
+</html>
